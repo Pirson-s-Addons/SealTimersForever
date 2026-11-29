@@ -41,7 +41,7 @@ local L = ns.L
 -- sacar el prefijo comun ("Sello de", "Seal of"...). Los sellos nuevos de
 -- Forever (p. ej. Sello de Furia) entran por ese prefijo y por el libro de
 -- hechizos, sin saber su ID.
-local SEAL_SPELLS = { 21084, 21082, 20165, 20166, 20164, 20375 }
+local SEAL_SPELLS = { 21084, 21082, 20165, 20166, 20164, 20375, 20423 }
 -- Sellos SIN Eco en Forever (solo el del Cruzado): el resto, incluidos los
 -- nuevos como el Sello de Furia, se pueden twistear.
 local NO_ECHO_SPELLS = { 21082 }
@@ -111,7 +111,7 @@ local DURATIONS_VERSION = 1
 local EMPTY = {}
 
 local db
-local sealNames, sealPrefix = {}, nil
+local sealNames, sealPrefix, sealSuffix = {}, nil, nil
 local knownSeals = {}          -- spellID del libro de hechizos -> nombre del sello
 local icons, order, pool = {}, {}, {}  -- nombre del sello -> icono
 local activeSeal               -- nombre del ultimo sello lanzado (o elegido al releer)
@@ -171,6 +171,11 @@ local function CommonPrefix(a, b)
     return a:sub(1, i)
 end
 
+-- En chino y coreano el nombre comun va al final (正義聖印, 정의의 문장)
+local function CommonSuffix(a, b)
+    return CommonPrefix(a:reverse(), b:reverse()):reverse()
+end
+
 local function BuildSealNames()
     local count = 0
     for _, spellID in ipairs(SEAL_SPELLS) do
@@ -178,6 +183,7 @@ local function BuildSealNames()
         if name then
             sealNames[name] = true
             sealPrefix = sealPrefix and CommonPrefix(sealPrefix, name) or name
+            sealSuffix = sealSuffix and CommonSuffix(sealSuffix, name) or name
             count = count + 1
         end
     end
@@ -192,11 +198,13 @@ local function BuildSealNames()
     -- Con un solo nombre, o un prefijo tan corto que casaria con cualquier cosa,
     -- solo valen los nombres exactos.
     if count < 2 or #sealPrefix < 4 then sealPrefix = nil end
+    if count < 2 or #sealSuffix < 4 then sealSuffix = nil end
 end
 
 local function IsSeal(name)
     if not Readable(name) then return false end
     return sealNames[name] or (sealPrefix ~= nil and name:sub(1, #sealPrefix) == sealPrefix)
+        or (sealSuffix ~= nil and name:sub(-#sealSuffix) == sealSuffix)
 end
 
 -- Todos los sellos que conoce el jugador, tambien los nuevos de Forever
