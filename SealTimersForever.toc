@@ -1,5 +1,5 @@
 ## Interface: 16001
-## Version: 1.15
+## Version: 1.16
 ## Author: Pirson
 ## IconTexture: Interface\AddOns\SealTimersForever\img\logo_stf
 ## Title: |cffd597ffSeal Timers Forever|r
@@ -127,6 +127,8 @@ Locales/hiIN.lua
 Locales/thTH.lua
 Locales/viVN.lua
 Locales/csCZ.lua
+Core/Arc.lua
+Core/CooldownManager.lua
 UI/About.lua
 UI/Options.lua
 Core/SealTimersForever.lua

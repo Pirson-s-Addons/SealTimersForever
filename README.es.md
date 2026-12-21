@@ -28,13 +28,17 @@ Funciona con **todos los sellos de WoW Forever**: Sello de Furia, de Orden, de R
 - **Relanzar** un sello reinicia su tiempo; **cambiar** de sello sustituye el icono (en Forever solo hay un sello activo).
 - Detecta todos los sellos de tu libro de hechizos, incluidos los nuevos de Forever como el **Sello de Furia**.
 - **Aviso al acabarse**: el icono se ilumina en los últimos segundos del sello (5 s por defecto) para que lo renueves a tiempo. Eliges el tipo de aviso (brillo rojo que late, brillo rojo fijo, icono que parpadea o el destello de Blizzard), su intensidad y cuándo empieza, con vista previa en vivo.
+- **Aviso de cambio de sello**: con el talento Cólera desellada, enseña el sello que toca lanzar cuando tienes las cargas (3 por defecto), y otra vez el primero cuando se han gastado.
+- **Cargas reales en combate**: con el talento añadido al Gestor de reutilizaciones de Blizzard, el icono del Eco enseña el número de cargas del propio juego. La pestaña **Cargas** comprueba cada paso.
+- **Arco del sello**: media luna opcional junto a tu personaje que se vacía con el sello, a la izquierda, a la derecha o a los dos lados. Se pone rojo y late cuando el sello se acaba y, si quieres, sigue el zoom de la cámara.
+- **Un color para cada sello**, en el arco y, si quieres, en el borde.
 - **Borde**: borde opcional alrededor de los iconos, con su grosor (1–6 px) y su color.
-- Se puede **mover** a cualquier parte de la pantalla y **cambiar de tamaño** del 50 % al 300 %: iconos de sellos, barra de golpe, icono de golpe e icono del Eco, cada uno por separado.
+- Se puede **mover** a cualquier parte de la pantalla y **cambiar de tamaño** del 50 % al 300 %: iconos de sellos, barra de golpe, icono de golpe, icono del Eco, aviso de cambio y arco, cada uno por separado.
 - Solo se activa en paladines. Ligero, sin librerías. Los ajustes están en el panel del propio juego: **Opciones → AddOns**.
 
 ## Uso
 
-- `/stf` abre los ajustes: **Bloquear posición** (desmárcalo para arrastrar los iconos) y **Tamaño**, una pestaña **Aviso** para el aviso al acabarse, una pestaña **Borde** y una pestaña **Posición** con deslizadores y muestra en vivo.
+- `/stf` abre los ajustes: **Bloquear posición** (desmárcalo para arrastrar los iconos) y **Tamaño**, una pestaña **Cargas** para el aviso de cambio y las cargas reales, una pestaña **Arco**, una pestaña **Aviso** para el aviso al acabarse, una pestaña **Borde** y una pestaña **Posición** con deslizadores y muestra en vivo.
 - `/stf check` lista los sellos de tu libro de hechizos y cómo se sigue cada uno en combate.
 - `/stf debug` escribe en el chat cada lanzamiento de sello, cambio de auras, el daño que recibe tu objetivo y tus Ecos (para reportar fallos).
 - `/stf reset` borra las duraciones de sellos aprendidas.

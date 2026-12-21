@@ -23,10 +23,10 @@
 -- y deja un "Eco". Si el eco lleva el nombre del sello viejo no debe pasar por
 -- el sello activo ni ensenar su duracion corta: el activo es el ultimo lanzado,
 -- y la duracion aprendida solo puede crecer. El Juicio ya no consume el sello.
--- Twist de sellos (estilo de los WeakAuras de TBC): una barra de golpe con la
--- zona de twist al final. PLAYER_SWING (C_SwingTimer) no es secreto, asi que
--- funciona en combate. En Forever el twist va con el "Eco": solo Orden,
--- Rectitud, Furia y Justicia lo dejan. El registro de combate si esta
+-- Barra de golpe: PLAYER_SWING (C_SwingTimer) no es secreto, asi que funciona en
+-- combate. El twist de Forever es el talento Colera desellada: cada golpe guarda
+-- una copia del sello (un "Eco", hasta 3) y golpear con otro sello las gasta. El
+-- aviso de cambio dice que sello toca. El registro de combate si esta
 -- restringido (y UNIT_COMBAT llega secreto en combate), asi que el twist y el
 -- Eco se deducen de los lanzamientos y los golpes. Lo unico que dice que un
 -- sello ha hecho dano es su efecto: un UNIT_SPELLCAST_SUCCEEDED del jugador con
@@ -81,7 +81,9 @@ local DEFAULTS = {
     -- Borde de los iconos (pedido en CurseForge). El color se sustituye entero, nunca
     -- se modifica en sitio: db.borderColor puede ser esta misma tabla.
     border = false, borderSize = 2, borderColor = { r = 0, g = 0, b = 0 },
-    twistEnabled = true, swingBar = true, twistGlow = true, twistWindow = 0.4, twistSound = true,
+    -- El borde toma el color de cada sello en vez de borderColor
+    borderSeal = false,
+    twistEnabled = true, swingBar = true, twistSound = true,
     -- Icono en cada golpe: donde lo tenia el WeakAura (encima del objetivo)
     hitIcon = true, hitPoint = "CENTER", hitX = 60, hitY = 175,
     -- Icono del Eco de Twist of Light, mientras dure (pedido en CurseForge)
@@ -89,13 +91,19 @@ local DEFAULTS = {
     -- Cada elemento se mueve y cambia de tamano por su cuenta (pedido en
     -- CurseForge). La barra de golpe y el Eco sin posicion guardada (nil) van
     -- pegados al bloque de sellos, donde estaban antes de la 1.10.
-    swingScale = 1, hitScale = 1, echoScale = 1,
+    swingScale = 1, hitScale = 1, echoScale = 1, adviceScale = 1, arcScale = 1,
+    -- Arco junto al personaje. arcGap: separacion entre sus dos lados
+    sealIcon = true, arc = false, arcSide = "left", arcGap = 260, arcZoom = false,
+    arcPoint = "CENTER", arcX = 0, arcY = 0,
+    -- Aviso de cambio de sello: con adviceAt cargas de adviceMain, toca adviceSwap.
+    -- "auto" o el nombre de un sello.
+    advice = true, adviceAt = 3, adviceMain = "auto", adviceSwap = "auto",
 }
 -- Barra de golpe como la del WeakAura de Kaedin: encima del sello, amarilla
--- sobre azul oscuro, con el tiempo que queda en el centro y dos lineas.
+-- sobre azul oscuro, con el tiempo que queda en el centro y la linea del GCD.
 local SWING_WIDTH, SWING_HEIGHT = 200, 14
 -- Tiempo global de reutilizacion: la linea roja marca el ultimo momento para
--- usar una habilidad con GCD sin pisar la ventana de twist.
+-- usar una habilidad con GCD y tenerlo libre en el golpe.
 -- ponytail: fijo en 1,5 s; si Forever aplica celeridad al GCD, habria que leerlo.
 local GCD = 1.5
 -- Cuanto se ve el icono de cada golpe (como el WeakAura: 1,5 s)
@@ -130,6 +138,10 @@ local echoStacks, echoSeal, echoAt -- sus cargas; deducido: de que sello y desde
 local echoSwingAt, echoAuraAt, ConfirmEcho
 local ECHO_CONFIRM = 0.4 -- segundos entre el golpe y su cambio de auras, en cualquier orden
 local echoIcon, echoAnchor     -- su icono y el marco que lo mueve
+local echoLive                 -- lo que ensena el Gestor de Blizzard en combate (puede ser secreto)
+local stackedSeal              -- sello con el que se juntaron las cargas (aviso automatico)
+local adviceAnchor, adviceIcon
+local arcAnchor, arcBody, arcs -- arcBody: los dos lados juntos, crece y encoge con la camara
 local previewing = false       -- pestana Posicion abierta: se ve la muestra
 local anchor
 
@@ -334,13 +346,24 @@ local allIcons = {}
 local function ApplyBorder(icon)
     local border, size, c = icon.border, db.borderSize, db.borderColor
     border:SetShown(db.border)
-    border:SetColorTexture(c.r, c.g, c.b)
+    if db.borderSeal then
+        border:SetColorTexture(unpack(ns.SealColor(icon.colorSeal)))
+    else
+        border:SetColorTexture(c.r, c.g, c.b)
+    end
     border:ClearAllPoints()
     border:SetPoint("TOPLEFT", -size, size)
     border:SetPoint("BOTTOMRIGHT", size, -size)
 end
 local function ApplyBorders()
     for _, icon in ipairs(allIcons) do ApplyBorder(icon) end
+end
+
+-- De que sello es lo que ensena un icono, para el color de su borde
+local function SetIconSeal(icon, name)
+    if icon.colorSeal == name then return end
+    icon.colorSeal = name
+    ApplyBorder(icon)
 end
 
 -- Icono con cuenta atras grande y amarilla, como la de OmniCC en los WeakAuras
@@ -369,14 +392,6 @@ local function AcquireIcon()
     if not icon then
         icon = BuildIcon(anchor, ICON_SIZE, 18)
         TruncateCountdown(icon.cooldown)
-        -- Brillo de "cambia de sello ya" (zona de twist)
-        icon.glow = icon:CreateTexture(nil, "OVERLAY")
-        icon.glow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
-        icon.glow:SetBlendMode("ADD")
-        icon.glow:SetVertexColor(1, 0.82, 0)
-        icon.glow:SetPoint("CENTER")
-        icon.glow:SetSize(ICON_SIZE * 1.8, ICON_SIZE * 1.8)
-        icon.glow:Hide()
         AddExpireGlow(icon)
         -- Se acabo el tiempo: el sello expiro (tambien cubre retiradas que
         -- llegaron secretas y no se pudieron leer).
@@ -419,6 +434,7 @@ local function ShowSeal(name, texture)
         icon.sealName = name
         icons[name] = icon
         order[#order + 1] = name
+        SetIconSeal(icon, name)
     end
     if Readable(texture) then
         icon.texture:SetTexture(texture)
@@ -431,13 +447,12 @@ HideSeal = function(name)
     local icon = icons[name]
     if not icon then return end
     icon:Hide()
-    icon.glow:Hide()
     SetExpireAlert(icon, false)
     -- El temporizador se para antes de volver al pool: un OnCooldownDone tardio
     -- no debe quitar el sello que reutilice este icono.
     icon.hasTimer = false
     icon.cooldown:Clear()
-    icon.sealName, icon.auraInstanceID, icon.castAt = nil, nil, nil
+    icon.sealName, icon.auraInstanceID, icon.castAt, icon.auraEndsAt = nil, nil, nil, nil
     if activeSeal == name then activeSeal = nil end
     pool[#pool + 1] = icon
     icons[name] = nil
@@ -474,6 +489,13 @@ end
 
 local function SealDuration(name)
     return db.durations[name] or DEFAULT_DURATION
+end
+
+-- Cuando se acaba el sello de un icono, o nil si no se sabe (un aura secreta sin
+-- lanzamiento visto, o un sello permanente)
+local function SealEnd(name, icon)
+    if not icon.hasTimer then return nil end
+    return icon.castAt and icon.castAt + SealDuration(name) or icon.auraEndsAt
 end
 
 -- Si el aura es legible, aprende de paso su duracion real
@@ -555,6 +577,8 @@ local function TrackAura(aura)
     local icon = ShowSeal(name, aura.icon)
     local id = aura.auraInstanceID
     if Readable(id) then icon.auraInstanceID = id end
+    local endsAt = aura.expirationTime
+    if Readable(endsAt) and endsAt > 0 then icon.auraEndsAt = endsAt end
     HideOtherSeals(name)
     StartTimer(name)
 end
@@ -782,7 +806,7 @@ end
 --------------------------------------------------
 -- ELEMENTOS MOVILES
 --------------------------------------------------
--- Bloque de sellos, barra de golpe, icono de golpe e icono del Eco: cada uno con
+-- Bloque de sellos, barra de golpe, iconos de golpe, del Eco y de cambio, y arco: cada uno con
 -- su punto y su tamano en la BD. Las posiciones van en la escala del propio
 -- marco, como al arrastrar. "beside": donde va sin posicion guardada.
 local POSITIONS = {
@@ -792,6 +816,9 @@ local POSITIONS = {
     hit = { point = "hitPoint", x = "hitX", y = "hitY", scale = "hitScale" },
     echo = { point = "echoPoint", x = "echoX", y = "echoY", scale = "echoScale",
         beside = function(f) f:SetPoint("LEFT", anchor, "RIGHT", SPACING, 0) end },
+    advice = { point = "advicePoint", x = "adviceX", y = "adviceY", scale = "adviceScale",
+        beside = function(f) f:SetPoint("TOP", anchor, "BOTTOM", 0, -20) end },
+    arc = { point = "arcPoint", x = "arcX", y = "arcY", scale = "arcScale" },
 }
 
 local function Place(pos)
@@ -843,18 +870,10 @@ end
 --------------------------------------------------
 -- TEMPORIZADOR DE GOLPE Y TWIST
 --------------------------------------------------
-local function SetGlow(on, pulse)
-    for name, icon in pairs(icons) do
-        local show = on and name == activeSeal
-        icon.glow:SetShown(show)
-        if show then icon.glow:SetAlpha(pulse) end
-    end
-end
-
--- Lineas sobre la barra: roja = ultimo GCD (GCD s antes del golpe), verde =
--- empieza la ventana de twist (twistWindow s antes del golpe)
-local function PlaceTick(tick, secondsBeforeSwing)
-    local fraction = (swingDuration - secondsBeforeSwing) / swingDuration
+-- Linea roja: ultimo GCD (GCD s antes del golpe)
+local function UpdateTicks()
+    if not swingDuration or swingDuration <= 0 then return end
+    local tick, fraction = swingBar.gcdTick, (swingDuration - GCD) / swingDuration
     tick:SetShown(fraction > 0)
     if fraction > 0 then
         tick:ClearAllPoints()
@@ -863,38 +882,148 @@ local function PlaceTick(tick, secondsBeforeSwing)
     end
 end
 
-local function UpdateTicks()
-    if not swingDuration or swingDuration <= 0 then return end
-    PlaceTick(swingBar.gcdTick, GCD)
-    PlaceTick(swingBar.twistTick, db.twistWindow)
+-- Crece y encoge como el personaje al acercar o alejar la camara. arcZoomRef es la
+-- distancia que habia al activarlo: con ella el arco queda como lo dejo el jugador.
+local ZOOM_MIN, ZOOM_MAX = 0.5, 2 -- de lejos se siguen leyendo los segundos y de cerca no tapa todo
+local function UpdateArcZoom()
+    local scale = 1
+    local zoom
+    if db.arcZoom and GetCameraZoom then zoom = GetCameraZoom() end
+    if Readable(zoom) then
+        zoom = math.max(zoom, 1) -- 0 en primera persona
+        db.arcZoomRef = db.arcZoomRef or zoom
+        scale = math.max(ZOOM_MIN, math.min(ZOOM_MAX, db.arcZoomRef / zoom))
+    end
+    arcBody:SetScale(scale)
 end
 
--- El reloj del golpe va en el bloque (siempre visible), no en la barra: asi el
--- parpadeo funciona aunque la barra este desactivada.
--- ponytail: solo sellos con lanzamiento visto; uno leido del aura tras /reload
--- no brilla (su fin podria ser secreto).
-local function UpdateExpireGlows()
-    local now = GetTime()
+-- El arco del sello activo (o el de muestra), con el mismo aviso que el icono
+local function UpdateArc(now)
+    if not arcs then return end
+    local name = activeSeal
+    local icon = name and icons[name]
+    local demo = not icon and Demo()
+    local show = db.arc and (icon ~= nil or demo) and true or false
+    for side, arc in pairs(arcs) do
+        arc:SetShown(show and (db.arcSide == "both" or db.arcSide == side))
+    end
+    if not show then return end
+    UpdateArcZoom()
+    local endsAt, total = nil, DEFAULT_DURATION
+    if demo then
+        name = C_Spell.GetSpellName(DEMO_SEAL)
+        endsAt = anchor.demo.startAt and anchor.demo.startAt + DEFAULT_DURATION
+    else
+        endsAt, total = SealEnd(name, icon), SealDuration(name)
+    end
+    local left = endsAt and endsAt - now
+    local alert
+    if db.expireGlow and left and left <= db.expireTime then
+        -- Brillo: fijo, o latiendo; la intensidad es cuanto baja en cada latido
+        alert = db.expireStyle == "steady" and 1 or 1 - db.expireIntensity * (0.5 + 0.5 * math.sin(now * 8))
+    end
+    -- Los segundos, en un solo lado
+    for side, arc in pairs(arcs) do
+        arc:Update(ns.SealColor(name), left, total, alert,
+            side == "left" or db.arcSide == "right")
+    end
+end
+
+local function UpdateExpireGlows(now)
     for name, icon in pairs(icons) do
-        UpdateExpireGlow(icon, icon.hasTimer and icon.castAt and icon.castAt + SealDuration(name), now)
+        UpdateExpireGlow(icon, SealEnd(name, icon), now)
     end
     local demo = anchor.demo
     if demo:IsShown() then UpdateExpireGlow(demo, demo.startAt + DEFAULT_DURATION, now) end
 end
 
+-- Cargas de verdad en combate, copiadas del Gestor de Blizzard. Sin el gestor
+-- preparado, echoLive es nil y quedan las deducidas.
+local LIVE_EVERY = 0.1 -- segundos entre copias
+local liveAt = 0
+local function UpdateEchoLive(now)
+    if not echoIcon or now - liveAt < LIVE_EVERY then return end
+    liveAt = now
+    ns.CDM.HideIcon(db.echoIcon)
+    local before = echoLive
+    echoLive = not EchoReadableNow() and ns.CDM.State() or nil
+    if not echoLive then
+        if before then ApplyEcho() end
+        return
+    end
+    if not echoLive.active then
+        -- No hay Eco. Si se acaba de deducir uno, el gestor puede ir un instante por detras
+        if echoAt and now - echoAt > 0.5 then echoTex, echoStacks, echoSeal, echoAt = nil, nil, nil, nil end
+        echoLive = nil
+    elseif Readable(echoLive.count) and echoSeal then
+        echoStacks = tonumber(echoLive.count) or 1 -- vacio = 1 carga
+    end
+    ApplyEcho()
+end
+
+-- Textura de un sello del libro, o nil si el jugador no lo tiene
+local function KnownTexture(name)
+    for spellID, known in pairs(knownSeals) do
+        if known == name then return C_Spell.GetSpellTexture(spellID) end
+    end
+end
+
+-- Que sello toca lanzar, o nil. Con las cargas juntas, el otro; cuando el golpe
+-- con ese las ha gastado, otra vez el primero.
+-- ponytail: en combate cuenta las cargas deducidas (las del gestor son secretas),
+-- asi que puede ir una por delante o por detras.
+local function AdvisedSeal()
+    if not (db.advice and swingStart and HasTwistTalent()) then return nil end
+    local main = db.adviceMain ~= "auto" and db.adviceMain or stackedSeal
+    if not main then return nil end
+    local command, righteousness = C_Spell.GetSpellName(20375), C_Spell.GetSpellName(21084)
+    local swap = db.adviceSwap
+    if swap == "auto" then swap = main == command and righteousness or command end
+    if swap == main or not (KnownTexture(main) and KnownTexture(swap)) then return nil end
+    if activeSeal == main then
+        local ready = echoSeal == main and Readable(echoStacks) and (tonumber(echoStacks) or 1) >= db.adviceAt
+        return ready and swap or nil
+    end
+    -- Con otro sello puesto y las cargas aun sin gastar: falta el golpe
+    if activeSeal and echoSeal == main then return nil end
+    return main
+end
+
+local function UpdateAdvice()
+    if not adviceIcon then return end
+    local seal = AdvisedSeal()
+    local show = (seal ~= nil or db.advice and Demo()) and true or false
+    if show then
+        adviceIcon.texture:SetTexture(seal and KnownTexture(seal) or C_Spell.GetSpellTexture(DEMO_SEAL))
+        SetIconSeal(adviceIcon, seal or C_Spell.GetSpellName(DEMO_SEAL))
+    end
+    if show == adviceIcon:IsShown() then return end
+    adviceIcon:SetShown(show)
+    local proc = adviceIcon.proc
+    if proc then
+        proc:SetShown(show)
+        if show then proc.ProcLoop:Play() else proc.ProcLoop:Stop() end
+    end
+end
+
+-- El reloj de todo va en el bloque (siempre visible), no en la barra: asi
+-- funciona aunque la barra este desactivada.
 local function OnSwingUpdate()
-    UpdateExpireGlows()
+    local now = GetTime()
+    UpdateExpireGlows(now)
+    UpdateArc(now)
+    UpdateEchoLive(now)
+    UpdateAdvice()
     -- Eco deducido: sus 15 s sin golpes
-    if echoAt and GetTime() - echoAt > ECHO_DURATION then
+    if echoAt and now - echoAt > ECHO_DURATION then
         echoTex, echoStacks, echoSeal, echoAt = nil, nil, nil, nil
         ApplyEcho()
     end
     if not swingStart then return end
-    local elapsed = GetTime() - swingStart
+    local elapsed = now - swingStart
     -- Sin golpes un rato (fin del combate, sin objetivo): se esconde
     if elapsed > swingDuration + 1 then
         swingStart = nil
-        SetGlow(false)
         if not Demo() then swingBar:Hide() end
         return
     end
@@ -902,9 +1031,6 @@ local function OnSwingUpdate()
         swingBar:SetValue(math.min(elapsed / swingDuration, 1))
         swingBar.text:SetFormattedText("%.1f", math.max(swingDuration - elapsed, 0))
     end
-    local inWindow = elapsed >= swingDuration - db.twistWindow and elapsed <= swingDuration
-    SetGlow(db.twistEnabled and db.twistGlow and inWindow and HasEcho(activeSeal),
-        0.55 + 0.45 * math.sin(GetTime() * 14))
 end
 
 local function ApplySwingBar()
@@ -919,7 +1045,6 @@ local function ApplySwingBar()
         swingBar:SetValue(0.7)
         swingBar.text:SetText("1.0")
     end
-    if not (db.twistEnabled and db.twistGlow) then SetGlow(false) end
 end
 
 local function Tick(r, g, b)
@@ -941,7 +1066,6 @@ local function CreateSwingBar()
     swingBar.bg:SetAllPoints()
     swingBar.bg:SetColorTexture(0.1, 0.1, 0.45, 0.9)
     swingBar.gcdTick = Tick(1, 0.1, 0.1)
-    swingBar.twistTick = Tick(0.1, 1, 0.1)
     swingBar.text = swingBar:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
     swingBar.text:SetPoint("CENTER")
     swingBar:Hide()
@@ -967,7 +1091,7 @@ end
 -- Lo que salta en un mismo golpe (sello, su efecto, el Eco) se junta: hasta
 -- dos iconos, sin repetir.
 local hitTextures, hitAt = {}, nil
-local function AddHit(texture)
+local function AddHit(texture, name)
     if not (db.twistEnabled and db.hitIcon) then return end
     local now = GetTime()
     if not hitAt or now - hitAt > HIT_GROUP then
@@ -976,6 +1100,7 @@ local function AddHit(texture)
     end
     if tContains(hitTextures, texture) or #hitTextures >= #hitIcons then return end
     hitTextures[#hitTextures + 1] = texture
+    SetIconSeal(hitIcons[#hitTextures], name)
     for i = 1, #hitIcons do hitIcons[i]:Hide() end
     for i, tex in ipairs(hitTextures) do
         local hit = hitIcons[i]
@@ -993,6 +1118,7 @@ ApplyHitAnchor = function()
     for i, hit in ipairs(hitIcons) do
         if demo then
             hit.texture:SetTexture(C_Spell.GetSpellTexture(DEMO_HITS[i]))
+            SetIconSeal(hit, C_Spell.GetSpellName(DEMO_HITS[i]))
             hit.cooldown:Clear()
         end
         hit:SetShown(demo)
@@ -1019,6 +1145,7 @@ local function DeduceEcho()
     if activeSeal and HasEcho(activeSeal) then
         echoStacks = echoSeal == activeSeal and math.min((tonumber(echoStacks) or 0) + 1, ECHO_MAX) or 1
         echoSeal, echoAt = activeSeal, GetTime()
+        if echoStacks >= db.adviceAt then stackedSeal = activeSeal end
     end
     echoTex = echoSeal and SealTexture(echoSeal) or nil
     if not echoSeal then echoAt = nil end
@@ -1045,8 +1172,8 @@ local function OnSwing(duration, swingType)
     end
     -- Un sello cuyo efecto ya se ha visto (Orden: salta por probabilidad) solo
     -- sale cuando salta, con OnSealEffect. El resto, en cada golpe.
-    if activeSeal and not db.effectSeals[activeSeal] then AddHit(SealTexture(activeSeal)) end
-    if twisted and not db.effectSeals[sealAtLastSwing] then AddHit(SealTexture(sealAtLastSwing)) end
+    if activeSeal and not db.effectSeals[activeSeal] then AddHit(SealTexture(activeSeal), activeSeal) end
+    if twisted and not db.effectSeals[sealAtLastSwing] then AddHit(SealTexture(sealAtLastSwing), sealAtLastSwing) end
     -- Si el aura se lee, manda su UNIT_AURA; si llega ya secreto, se deduce con ConfirmEcho
     echoSwingAt = GetTime()
     if not EchoReadableNow() then ConfirmEcho() end
@@ -1070,7 +1197,7 @@ local function OnSealEffect(spellID)
     if not name then return end
     Debug(("efecto de %s (%d), %s"):format(name, spellID, SinceSwing()))
     db.effectSeals[name] = true
-    AddHit(sealTextures[name] or C_Spell.GetSpellTexture(spellID))
+    AddHit(sealTextures[name] or C_Spell.GetSpellTexture(spellID), name)
 end
 
 -- Icono del Eco, en su propio marco (a la derecha del bloque si no se ha
@@ -1080,19 +1207,34 @@ end
 -- Orden con 3 cargas. auraID: el aura leida, para su tiempo exacto.
 ApplyEcho = function(auraID)
     local demo = db.echoIcon and Demo()
-    local show = db.echoIcon and (echoTex ~= nil or Demo())
+    local live = echoLive
+    local real = live ~= nil or echoTex ~= nil
+    local show = db.echoIcon and (real or Demo())
     if show then
-        local real = echoTex ~= nil
-        echoIcon.texture:SetTexture(echoTex or C_Spell.GetSpellTexture(DEMO_HITS[2]))
-        echoIcon.count:SetText(real and (echoStacks or "") or ECHO_MAX)
+        -- Lo de live no se compara ni se pregunta: puede ser secreto
+        if live then
+            echoIcon.texture:SetTexture(live.texture)
+            echoIcon.count:SetText(live.count)
+        else
+            echoIcon.texture:SetTexture(echoTex or C_Spell.GetSpellTexture(DEMO_HITS[2]))
+            local count = echoStacks
+            if not real then count = ECHO_MAX end
+            echoIcon.count:SetText(count) -- puede ser secreto o nil: sin preguntar por el
+        end
+        SetIconSeal(echoIcon, real and echoSeal or not real and C_Spell.GetSpellName(DEMO_HITS[2]) or nil)
         local cooldown = echoIcon.cooldown
-        if not real then
-            cooldown:Clear()
-        elseif auraID ~= nil and Readable(auraID) then
+        -- El tiempo del gestor es el exacto; el nuestro, desde el ultimo golpe visto
+        local copyTime = live ~= nil and live.time ~= nil
+        cooldown:SetHideCountdownNumbers(copyTime)
+        echoIcon.time:SetShown(copyTime)
+        if copyTime then echoIcon.time:SetText(live.time) end
+        if auraID ~= nil and Readable(auraID) then
             local ok, duration = pcall(C_UnitAuras.GetAuraDuration, "player", auraID)
             if ok and duration then cooldown:SetCooldownFromDurationObject(duration) end
-        elseif echoAt then
+        elseif real and echoAt then
             cooldown:SetCooldown(echoAt, ECHO_DURATION)
+        else
+            cooldown:Clear()
         end
     end
     echoIcon:SetShown(show)
@@ -1114,7 +1256,53 @@ local function CreateEchoIcon()
     echoIcon.count = echoIcon:CreateFontString(nil, "OVERLAY")
     echoIcon.count:SetFont(STANDARD_TEXT_FONT, 16, "OUTLINE")
     echoIcon.count:SetPoint("BOTTOMRIGHT", echoIcon, "BOTTOMRIGHT", -1, 2)
+    -- Los segundos copiados del Gestor de Blizzard, donde van los nuestros
+    echoIcon.time = echoIcon:CreateFontString(nil, "OVERLAY")
+    echoIcon.time:SetFont(STANDARD_TEXT_FONT, 18, "OUTLINE")
+    echoIcon.time:SetTextColor(1, 0.82, 0)
+    echoIcon.time:SetPoint("CENTER")
     echoIcon:Hide()
+end
+
+local function CreateAdviceIcon()
+    adviceAnchor = CreateFrame("Frame", "SealTimersForeverAdviceAnchor", UIParent)
+    adviceAnchor:SetSize(ICON_SIZE, ICON_SIZE)
+    MakeMovable(adviceAnchor, "advice")
+    AddDragHint(adviceAnchor, L.ADVICE, true)
+    -- El rotulo a la derecha: encima esta el del bloque de sellos
+    adviceAnchor.label:ClearAllPoints()
+    adviceAnchor.label:SetPoint("LEFT", adviceAnchor, "RIGHT", 6, 0)
+    adviceIcon = BuildIcon(adviceAnchor, ICON_SIZE, 18)
+    adviceIcon:SetAllPoints()
+    AddExpireGlow(adviceIcon) -- de aqui sale el destello de Blizzard (proc)
+    adviceIcon:Hide()
+end
+
+-- Un solo marco para los dos lados, centrado en el personaje: asi se mueven juntos
+local function ApplyArc()
+    arcAnchor:SetSize(db.arcGap, 256)
+    arcBody:SetSize(db.arcGap, 256)
+    if not db.arcZoom then db.arcZoomRef = nil end -- al reactivarlo se mide otra vez
+    ShowDragHint(arcAnchor, db.arc and Demo())
+    -- Ocupa el centro de la pantalla: apagado no puede quedarse con los clics
+    arcAnchor:EnableMouse(db.arc and Demo() and true or false)
+    -- Sin iconos de sello el bloque sigue ahi (lleva el reloj), pero no se ve
+    anchor:SetAlpha((db.sealIcon or Demo()) and 1 or 0)
+    UpdateArc(GetTime())
+end
+
+local function CreateArcs()
+    arcAnchor = CreateFrame("Frame", "SealTimersForeverArcAnchor", UIParent)
+    arcAnchor:SetFrameStrata("LOW") -- ocupa mucho: al colocar, los demas quedan encima
+    MakeMovable(arcAnchor, "arc")
+    AddDragHint(arcAnchor, L.ARC_HEADER, true)
+    arcAnchor.bg:SetAlpha(0.3)
+    arcBody = CreateFrame("Frame", nil, arcAnchor)
+    arcBody:SetPoint("CENTER")
+    arcs = { left = ns.CreateArc(arcBody, false), right = ns.CreateArc(arcBody, true) }
+    arcs.left:SetPoint("LEFT")
+    arcs.right:SetPoint("RIGHT")
+    ApplyArc()
 end
 
 --------------------------------------------------
@@ -1128,6 +1316,11 @@ local function ApplyLock()
     if swingBar then ApplySwingBar() end
     if hitAnchor then ApplyHitAnchor() end
     if echoIcon then ApplyEcho() end
+    if adviceIcon then
+        ShowDragHint(adviceAnchor, db.advice and Demo())
+        UpdateAdvice()
+    end
+    if arcs then ApplyArc() end
 end
 
 local function SetPreview(on)
@@ -1201,6 +1394,7 @@ local function CreateAnchor()
     TruncateCountdown(anchor.demo.cooldown)
     anchor.demo:SetPoint("LEFT", anchor, "LEFT", 0, 0)
     anchor.demo.texture:SetTexture(C_Spell.GetSpellTexture(DEMO_SEAL))
+    SetIconSeal(anchor.demo, C_Spell.GetSpellName(DEMO_SEAL))
     AddExpireGlow(anchor.demo)
     anchor.demo.cooldown:SetScript("OnCooldownDone", function(self)
         anchor.demo.startAt = GetTime()
@@ -1240,12 +1434,23 @@ local function CreateOptions()
         ApplyHitAnchor = ApplyHitAnchor, UpdateTicks = UpdateTicks, ApplyEcho = ApplyEcho,
         SetPreview = SetPreview, GetOffset = GetOffset, SetOffset = SetOffset,
         GetScale = GetScale, SetScale = SetScale, ResetPositions = ResetPositions,
-        ApplyBorders = ApplyBorders,
+        ApplyBorders = ApplyBorders, ApplyArc = ApplyArc,
+        -- Sellos conocidos, por nombre y sin repetir (rangos), para los desplegables
+        GetSeals = function(echoOnly)
+            local list = {}
+            for _, name in pairs(knownSeals) do
+                if not tContains(list, name) and (not echoOnly or HasEcho(name)) then list[#list + 1] = name end
+            end
+            table.sort(list)
+            return list
+        end,
+        SealColor = function() return ns.SealColor(C_Spell.GetSpellName(DEMO_SEAL)) end,
         -- Vista previa de las paginas Aviso y Borde: un sello de muestra grande
         CreatePreview = function(parent, size)
             local icon = BuildIcon(parent, size, 24)
             TruncateCountdown(icon.cooldown)
             icon.texture:SetTexture(C_Spell.GetSpellTexture(DEMO_SEAL))
+            SetIconSeal(icon, C_Spell.GetSpellName(DEMO_SEAL))
             AddExpireGlow(icon, size)
             return icon
         end,
@@ -1309,7 +1514,18 @@ frame:SetScript("OnEvent", function(self, event, arg1, arg2, arg3, arg4, arg5)
         CreateHitAnchor()
         CreateEchoIcon()
         ApplyEcho()
+        CreateAdviceIcon()
+        CreateArcs()
+        ApplyLock()
         CreateOptions()
+        -- Una sola vez: como tener las cargas reales en combate
+        C_Timer.After(8, function()
+            if db.cdmHint or not HasTwistTalent() then return end
+            local on, tracked, visible = ns.CDM.Steps()
+            if on and tracked ~= false and visible then return end
+            db.cdmHint = true
+            print(BRAND .. "Seal Timers Forever|r: " .. L.CDM_HINT)
+        end)
         self:RegisterUnitEvent("UNIT_AURA", "player")
         self:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
         self:RegisterEvent("PLAYER_REGEN_ENABLED")

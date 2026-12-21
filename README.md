@@ -28,13 +28,17 @@ It works with **every seal in WoW Forever**: Seal of Fury, Command, Righteousnes
 - **Recasting** a seal restarts its timer; **switching** seals replaces the icon (only one seal is active in Forever).
 - Detects every seal in your spellbook, including new Forever seals like **Seal of Fury**.
 - **Running-out alert**: the icon lights up in the last seconds of the seal (5 s by default) so you recast it in time. Pick the alert type (pulsing red glow, steady red glow, flashing icon or Blizzard's proc glow), its intensity and when it starts, with a live preview.
+- **Seal switch alert**: with the Unsealed Wrath talent, shows the seal to cast next once you have the stacks (3 by default), and the first one again when they are spent.
+- **Real stacks in combat**: with the talent added to Blizzard's Cooldown Manager, the Echo icon shows the game's own stack number. The **Stacks** tab checks each step for you.
+- **Seal arc**: optional crescent next to your character that empties with your seal, on the left, the right or both sides. It turns red and pulses when the seal is about to end and can follow your camera zoom.
+- **A colour for each seal**, on the arc and, if you want, on the border.
 - **Border**: optional border around the icons, with its thickness (1–6 px) and colour.
-- **Movable** anywhere on the screen and **resizable** from 50% to 300%: seal icons, swing bar, hit icon and Echo icon, each one on its own.
+- **Movable** anywhere on the screen and **resizable** from 50% to 300%: seal icons, swing bar, hit icon, Echo icon, switch alert and arc, each one on its own.
 - Only runs for paladins. Lightweight, no libraries. Settings live in the game's own **Options → AddOns** panel.
 
 ## Usage
 
-- `/stf` opens the settings: **Lock position** (untick it to drag the icons) and **Size**, an **Alert** tab for the running-out alert, a **Border** tab and a **Position** tab with sliders and a live preview.
+- `/stf` opens the settings: **Lock position** (untick it to drag the icons) and **Size**, a **Stacks** tab for the switch alert and the real stacks, an **Arc** tab, an **Alert** tab for the running-out alert, a **Border** tab and a **Position** tab with sliders and a live preview.
 - `/stf check` lists the seals in your spellbook and how each one is tracked in combat.
 - `/stf debug` writes every seal cast, aura change, the damage your target takes and your Echoes to the chat (for bug reports).
 - `/stf reset` clears the learned seal durations.
