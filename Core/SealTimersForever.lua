@@ -1008,10 +1008,14 @@ end
 
 -- El reloj de todo va en el bloque (siempre visible), no en la barra: asi
 -- funciona aunque la barra este desactivada.
+local ARC_STEP, arcAt = 0.05, 0 -- 20 veces/s: a 30 s de sello, menos de medio pixel cada vez
 local function OnSwingUpdate()
     local now = GetTime()
     UpdateExpireGlows(now)
-    UpdateArc(now)
+    if now - arcAt >= ARC_STEP then
+        arcAt = now
+        UpdateArc(now)
+    end
     UpdateEchoLive(now)
     UpdateAdvice()
     -- Eco deducido: sus 15 s sin golpes
